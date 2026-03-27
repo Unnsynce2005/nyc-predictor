@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NYC Neighborhood Change Predictor</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; background: #0a0a0a; color: #e0e0e0; overflow: hidden; }
+
+        /* ===== GLOBAL DASHBOARD BAR ===== */
+        .dashboard-bar {
+            position: fixed; top: 0; left: 0; right: 0; z-index: 2000;
+            background: rgba(12,12,12,0.96); backdrop-filter: blur(16px);
+            border-bottom: 1px solid #1a1a1a;
+            display: flex; align-items: center; height: 56px; padding: 0 20px;
+            gap: 8px;
+        }
+        .brand { display: flex; align-items: baseline; gap: 10px; margin-right: 24px; }
+        .brand h1 { font-size: 14px; font-weight: 700; letter-spacing: 0.5px; color: #fff; text-transform: uppercase; }
+        .brand .tag { font-size: 10px; color: #555; font-weight: 400; }
+
+        .stat-card {
+            background: rgba(255,255,255,0.03); border: 1px solid #1f1f1f;
+            border-radius: 6px; padding: 6px 14px; min-width: 120px;
+        }
+        .stat-card .label { font-size: 9px; text-transform: uppercase; letter-spacing: 1px; color: #555; }
+        .stat-card .value { font-size: 16px; font-weight: 700; color: #fff; margin-top: 1px; }
+        .stat-card .value.green { color: #66bb6a; }
+        .stat-card .value.amber { color: #ffc107; }
+        .stat-card .value.red { color: #ef5350; }
+
+        .stat-divider { width: 1px; height: 32px; background: #1f1f1f; margin: 0 8px; }
+
+        .data-note {
+            margin-left: auto; font-size: 10px; color: #444;
+            max-width: 200px; text-align: right; line-height: 1.4;
+        }
+
+        /* ===== MAP ===== */
+        #map { width: 100%; height: 100vh; padding-top: 56px; }
+
+        /* ===== LEGEND ===== */
+        .legend {
+            position: fixed; bottom: 24px; left: 20px; z-index: 1000;
+            background: rgba(14,14,14,0.94); backdrop-filter: blur(12px);
+            border: 1px solid #222; border-radius: 8px;
+            padding: 14px 16px; min-width: 180px;
+        }
+        .legend h3 { font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px; color: #555; margin-bottom: 10px; }
+        .legend-item { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11px; color: #999; }
+        .legend-color { width: 16px; height: 10px; border-radius: 2px; }
+
+        /* ===== RIGHT PANEL ===== */
+        .panel {
+            position: fixed; top: 56px; right: 0; bottom: 0; z-index: 1500;
+            width: 420px; background: rgba(10,10,10,0.97); backdrop-filter: blur(20px);
+            border-left: 1px solid #1a1a1a;
+            overflow-y: auto; transform: translateX(100%);
+            transition: transform 0.3s ease;
+        }
+        .panel.open { transform: translateX(0); }
+        .panel-close {
+            position: absolute; top: 12px; right: 12px; background: none;
+            border: 1px solid #333; color: #888; cursor: pointer;
+            font-size: 14px; width: 28px; height: 28px; display: flex;
+            align-items: center; justify-content: center; border-radius: 4px;
+            z-index: 10;
+        }
+        .panel-close:hover { background: #1a1a1a; color: #fff; }
+
+        /* Panel header */
+        .panel-header { padding: 20px 20px 0; }
+        .panel-header .nta-name { font-size: 16px; font-weight: 700; color: #fff; }
+        .panel-header .nta-meta { font-size: 11px; color: #555; margin-top: 3px; }
+
+        /* Score section */
+        .score-section {
+            display: flex; align-items: center; gap: 16px;
+            padding: 16px 20px; margin: 12px 0 0;
+            background: rgba(255,255,255,0.02); border-top: 1px solid #1a1a1a;
+            border-bottom: 1px solid #1a1a1a;
+        }
+        .score-ring {
+            width: 64px; height: 64px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 18px; font-weight: 700; flex-shrink: 0;
+        }
+        .score-ring.low { border: 3px solid #66bb6a; color: #66bb6a; }
+        .score-ring.moderate { border: 3px solid #ffc107; color: #ffc107; }
+        .score-ring.high { border: 3px solid #ff9800; color: #ff9800; }
+        .score-ring.very_high { border: 3px solid #ef5350; color: #ef5350; }
+        .score-detail .score-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+        .score-detail .score-label.low { color: #66bb6a; }
+        .score-detail .score-label.moderate { color: #ffc107; }
+        .score-detail .score-label.high { color: #ff9800; }
+        .score-detail .score-label.very_high { color: #ef5350; }
+        .score-detail .score-sub { font-size: 10px; color: #555; margin-top: 2px; }
+        .score-bar-track { height: 3px; background: #1a1a1a; border-radius: 2px; margin-top: 6px; width: 200px; }
+        .score-bar-fill { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
+
+        /* Section headers */
+        .section-title {
+            font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px;
+            color: #444; padding: 16px 20px 8px; font-weight: 600;
+        }
+
+        /* Key metrics grid */
+        .metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; padding: 0 20px 8px; }
+        .metric-cell {
+            background: rgba(255,255,255,0.02); border-radius: 4px; padding: 10px 12px;
+        }
+        .metric-cell .mc-label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; color: #555; }
+        .metric-cell .mc-value { font-size: 15px; font-weight: 600; color: #ddd; margin-top: 3px; }
+        .metric-cell .mc-change { font-size: 10px; margin-top: 2px; }
+        .mc-change.up { color: #ef5350; }
+        .mc-change.down { color: #66bb6a; }
+        .mc-change.neutral { color: #555; }
+
+        /* Feature importance */
+        .fi-list { padding: 0 20px 8px; }
+        .fi-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+        .fi-rank { font-size: 9px; color: #444; width: 14px; text-align: right; }
+        .fi-name { font-size: 11px; color: #aaa; flex: 1; }
+        .fi-bar-track { width: 80px; height: 4px; background: #1a1a1a; border-radius: 2px; }
+        .fi-bar-fill { height: 100%; border-radius: 2px; background: #5c6bc0; }
+        .fi-val { font-size: 10px; color: #666; width: 36px; text-align: right; }
+
+        /* Chart container */
+        .chart-container { padding: 4px 20px 20px; }
+        .chart-wrap { background: rgba(255,255,255,0.02); border-radius: 6px; padding: 12px; }
+        .chart-tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+        .chart-tab {
+            font-size: 10px; padding: 4px 10px; border-radius: 4px;
+            background: transparent; border: 1px solid #222; color: #666;
+            cursor: pointer; text-transform: uppercase; letter-spacing: 0.5px;
+        }
+        .chart-tab.active { background: #1a1a1a; color: #fff; border-color: #333; }
+        canvas { max-height: 180px; }
+
+        /* Spatial context */
+        .spatial-note {
+            margin: 0 20px 20px; padding: 12px; border-radius: 6px;
+            background: rgba(92,107,192,0.08); border: 1px solid rgba(92,107,192,0.15);
+            font-size: 11px; color: #888; line-height: 1.5;
+        }
+        .spatial-note strong { color: #5c6bc0; }
+
+        /* Scrollbar */
+        .panel::-webkit-scrollbar { width: 4px; }
+        .panel::-webkit-scrollbar-thumb { background: #222; border-radius: 2px; }
+
+        /* Loading */
+        .loading { text-align: center; padding: 40px; color: #333; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <!-- ===== DASHBOARD BAR ===== -->
+    <div class="dashboard-bar">
+        <div class="brand">
+            <h1>NYC Change Predictor</h1>
+            <span class="tag">v1.0 — Spatial ML</span>
+        </div>
+        <div class="stat-card"><div class="label">Records Ingested</div><div class="value" id="dTotal">—</div></div>
+        <div class="stat-card"><div class="label">Neighborhoods</div><div class="value" id="dNtas">—</div></div>
+        <div class="stat-divider"></div>
+        <div class="stat-card"><div class="label">Model AUC</div><div class="value green" id="dAuc">—</div></div>
+        <div class="stat-card"><div class="label">F1 Score</div><div class="value" id="dF1">—</div></div>
+        <div class="stat-card"><div class="label">Training Samples</div><div class="value" id="dSamples">—</div></div>
+        <div class="stat-divider"></div>
+        <div class="stat-card"><div class="label">Elevated Risk</div><div class="value amber" id="dHigh">—</div></div>
+        <div class="stat-card"><div class="label">Data Sources</div><div class="value">5</div></div>
+        <div class="data-note">311 + Property Sales + DOB Permits + MTA + Census ACS</div>
+    </div>
+
+    <!-- ===== MAP ===== -->
+    <div id="map"></div>
+
+    <!-- ===== LEGEND ===== -->
+    <div class="legend">
+        <h3>Gentrification Risk (Relative)</h3>
+        <div class="legend-item"><div class="legend-color" style="background:#66bb6a"></div> Low (bottom 25%)</div>
+        <div class="legend-item"><div class="legend-color" style="background:#ffc107"></div> Moderate (25–50%)</div>
+        <div class="legend-item"><div class="legend-color" style="background:#ff9800"></div> High (50–75%)</div>
+        <div class="legend-item"><div class="legend-color" style="background:#ef5350"></div> Very High (top 25%)</div>
+    </div>
+
+    <!-- ===== RIGHT PANEL ===== -->
+    <div class="panel" id="panel">
+        <button class="panel-close" onclick="closePanel()">&#x2715;</button>
+        <div id="panelContent"><div class="loading">Select a neighborhood</div></div>
+    </div>
+
+    <script>
+    const API = window.location.hostname === 'localhost' ? 'http://localhost:8000' : '';
+
+    // ===== MAP SETUP =====
+    const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([40.7128, -73.95], 11);
+    L.control.zoom({ position: 'bottomleft' }).addTo(map);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 18 }).addTo(map);
+
+    // ===== SCORE RANGE (PERCENTILE-BASED) =====
+    let scoreBreaks = [0, 0, 0, 0]; // p25, p50, p75
+    function computeBreaks(features) {
+        const scores = features.map(f => f.properties.gent_score).filter(s => s !== null && s > 0).sort((a, b) => a - b);
+        if (scores.length < 4) return;
+        scoreBreaks = [
+            scores[Math.floor(scores.length * 0.25)],
+            scores[Math.floor(scores.length * 0.50)],
+            scores[Math.floor(scores.length * 0.75)],
+        ];
+    }
+
+    function getColor(score) {
+        if (score === null || score === undefined || score === 0) return '#1a1a1a';
+        if (score >= scoreBreaks[2]) return '#ef5350';
+        if (score >= scoreBreaks[1]) return '#ff9800';
+        if (score >= scoreBreaks[0]) return '#ffc107';
+        return '#66bb6a';
+    }
+
+    function getLabel(score) {
+        if (score === null || score === undefined || score === 0) return 'N/A';
+        if (score >= scoreBreaks[2]) return 'VERY_HIGH';
+        if (score >= scoreBreaks[1]) return 'HIGH';
+        if (score >= scoreBreaks[0]) return 'MODERATE';
+        return 'LOW';
+    }
+
+    function style(feature) {
+        const s = feature.properties.gent_score;
+        return {
+            fillColor: getColor(s),
+            weight: 0.8, opacity: 0.5, color: '#333',
+            fillOpacity: s > 0 ? 0.25 + (s / (scoreBreaks[2] || 0.04)) * 0.45 : 0.08,
+        };
+    }
+
+    let geojsonLayer, selectedLayer = null;
+
+    function onEachFeature(feature, layer) {
+        const s = feature.properties.gent_score;
+        const name = feature.properties.nta_name || feature.properties.nta_code;
+        layer.bindTooltip(`<b>${name}</b><br>Score: ${s ? (s * 100).toFixed(1) + '%' : 'N/A'}`, {
+            sticky: true, className: 'dark-tooltip'
+        });
+        layer.on({
+            mouseover: e => { if (e.target !== selectedLayer) e.target.setStyle({ weight: 1.5, color: '#888' }); },
+            mouseout: e => { if (e.target !== selectedLayer) geojsonLayer.resetStyle(e.target); },
+            click: e => {
+                if (selectedLayer) geojsonLayer.resetStyle(selectedLayer);
+                selectedLayer = e.target;
+                e.target.setStyle({ weight: 2.5, color: '#fff', fillOpacity: 0.6 });
+                openPanel(feature.properties);
+            },
+        });
+    }
+
+    // ===== LOAD DATA =====
+    Promise.all([
+        fetch(`${API}/api/neighborhoods`).then(r => r.json()),
+        fetch(`${API}/api/health`).then(r => r.json()),
+        fetch(`${API}/api/model/info`).then(r => r.json()),
+    ]).then(([geojson, health, model]) => {
+        // Dashboard stats
+        const counts = health.row_counts || {};
+        const total = Object.values(counts).reduce((a, b) => a + Math.max(b, 0), 0);
+        document.getElementById('dTotal').textContent = total > 1000000 ? (total / 1000000).toFixed(1) + 'M' : total.toLocaleString();
+        document.getElementById('dNtas').textContent = counts.neighborhoods || '—';
+
+        if (model.metrics) {
+            document.getElementById('dAuc').textContent = model.metrics.auc_roc ? model.metrics.auc_roc.toFixed(3) : '—';
+            document.getElementById('dF1').textContent = model.metrics.f1 ? model.metrics.f1.toFixed(3) : '—';
+        }
+        document.getElementById('dSamples').textContent = model.n_samples ? model.n_samples.toLocaleString() : '—';
+
+        // Map
+        computeBreaks(geojson.features);
+        geojsonLayer = L.geoJSON(geojson, { style, onEachFeature }).addTo(map);
+
+        const scores = geojson.features.map(f => f.properties.gent_score).filter(s => s !== null);
+        const elevated = scores.filter(s => s >= scoreBreaks[1]).length;
+        document.getElementById('dHigh').textContent = elevated;
+    }).catch(err => {
+        console.error('Load error:', err);
+        document.getElementById('dTotal').textContent = 'API offline';
+    });
+
+    // ===== PANEL =====
+    function closePanel() {
+        document.getElementById('panel').classList.remove('open');
+        if (selectedLayer) { geojsonLayer.resetStyle(selectedLayer); selectedLayer = null; }
+    }
+
+    let timelineChart = null;
+
+    function openPanel(props) {
+        document.getElementById('panel').classList.add('open');
+        const pc = document.getElementById('panelContent');
+        pc.innerHTML = '<div class="loading">Loading...</div>';
+
+        const nta = props.nta_code;
+        const score = props.gent_score || 0;
+        const label = getLabel(score).toLowerCase();
+        const color = getColor(score);
+
+        Promise.all([
+            fetch(`${API}/api/predictions/${nta}`).then(r => r.ok ? r.json() : null).catch(() => null),
+            fetch(`${API}/api/features/${nta}`).then(r => r.ok ? r.json() : []).catch(() => []),
+        ]).then(([pred, features]) => {
+            const f = pred?.latest_features || {};
+            const topF = pred?.top_features || {};
+
+            // Sort feature importance
+            const fiEntries = Object.entries(topF).sort((a, b) => b[1] - a[1]);
+            const maxFi = fiEntries.length > 0 ? fiEntries[0][1] : 1;
+
+            const fiHTML = fiEntries.slice(0, 8).map((entry, i) => {
+                const [name, val] = entry;
+                const pct = (val / maxFi) * 100;
+                const displayName = name.replace(/_/g, ' ');
+                return `<div class="fi-row">
+                    <span class="fi-rank">${i + 1}</span>
+                    <span class="fi-name">${displayName}</span>
+                    <div class="fi-bar-track"><div class="fi-bar-fill" style="width:${pct}%"></div></div>
+                    <span class="fi-val">${(val * 100).toFixed(1)}%</span>
+                </div>`;
+            }).join('');
+
+            // Metrics
+            const fmt = (v, prefix = '', suffix = '') => {
+                if (v === null || v === undefined) return '—';
+                if (typeof v === 'number') return prefix + v.toLocaleString() + suffix;
+                return v;
+            };
+            const fmtPct = v => {
+                if (v === null || v === undefined) return '—';
+                return (v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+            };
+            const chgClass = v => v > 0.01 ? 'up' : v < -0.01 ? 'down' : 'neutral';
+
+            pc.innerHTML = `
+                <div class="panel-header">
+                    <div class="nta-name">${props.nta_name || nta}</div>
+                    <div class="nta-meta">${props.borough || ''} &middot; ${nta} &middot; ${(props.area_sq_km || 0).toFixed(2)} km&sup2;</div>
+                </div>
+
+                <div class="score-section">
+                    <div class="score-ring ${label}">${(score * 100).toFixed(1)}</div>
+                    <div class="score-detail">
+                        <div class="score-label ${label}">${label.replace('_', ' ')} Risk</div>
+                        <div class="score-sub">Relative score vs. all 197 NTAs</div>
+                        <div class="score-bar-track">
+                            <div class="score-bar-fill" style="width:${Math.min((score / (scoreBreaks[2] || 0.04)) * 100, 100)}%;background:${color}"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="section-title">Key Indicators (Latest Year)</div>
+                <div class="metrics-grid">
+                    <div class="metric-cell">
+                        <div class="mc-label">Median Sale Price</div>
+                        <div class="mc-value">${fmt(f.median_sale_price, '$')}</div>
+                        <div class="mc-change ${chgClass(pred?.price_change_pred)}">${fmtPct(pred?.price_change_pred)} YoY</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">Median Rent</div>
+                        <div class="mc-value">${fmt(f.median_rent, '$')}</div>
+                        <div class="mc-change ${chgClass(pred?.rent_change_pred)}">${fmtPct(pred?.rent_change_pred)} YoY</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">Median Income</div>
+                        <div class="mc-value">${fmt(f.median_income, '$')}</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">% Bachelor's+</div>
+                        <div class="mc-value">${f.pct_bachelors ? (f.pct_bachelors * 100).toFixed(1) + '%' : '—'}</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">Weekly Subway</div>
+                        <div class="mc-value">${f.avg_weekly_entries ? Math.round(f.avg_weekly_entries).toLocaleString() : '—'}</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">311 / km&sup2;</div>
+                        <div class="mc-value">${f.complaint_density ? Math.round(f.complaint_density).toLocaleString() : '—'}</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">New Bldg Permits</div>
+                        <div class="mc-value">${fmt(f.new_building_permits)}</div>
+                    </div>
+                    <div class="metric-cell">
+                        <div class="mc-label">Price Gap (Neighbors)</div>
+                        <div class="mc-value">${f.price_gap_to_neighbors ? fmt(Math.round(f.price_gap_to_neighbors), '$') : '—'}</div>
+                    </div>
+                </div>
+
+                <div class="section-title">Model — Feature Importance (Global)</div>
+                <div class="fi-list">${fiHTML || '<div style="color:#333;font-size:11px">No feature data</div>'}</div>
+
+                ${f.price_gap_to_neighbors !== null && f.price_gap_to_neighbors !== undefined ? `
+                <div class="spatial-note">
+                    <strong>Spatial signal:</strong> This neighborhood's median price is
+                    <strong>$${Math.abs(Math.round(f.price_gap_to_neighbors)).toLocaleString()}</strong>
+                    ${f.price_gap_to_neighbors < 0 ? 'below' : 'above'} the average of its adjacent neighborhoods.
+                    ${f.price_gap_to_neighbors < 0 ? 'Negative gaps indicate "price pressure" — a key gentrification leading indicator.' : ''}
+                </div>` : ''}
+
+                <div class="section-title">Timeline (${nta})</div>
+                <div class="chart-container">
+                    <div class="chart-wrap">
+                        <div class="chart-tabs">
+                            <button class="chart-tab active" onclick="switchChart('price', this)">Price</button>
+                            <button class="chart-tab" onclick="switchChart('rent', this)">Rent</button>
+                            <button class="chart-tab" onclick="switchChart('complaints', this)">311</button>
+                            <button class="chart-tab" onclick="switchChart('permits', this)">Permits</button>
+                        </div>
+                        <canvas id="timelineCanvas"></canvas>
+                    </div>
+                </div>
+            `;
+
+            // Build timeline chart
+            if (features && features.length > 0) {
+                window._timelineData = features;
+                buildChart('price');
+            }
+        });
+    }
+
+    const chartConfigs = {
+        price: { field: 'median_sale_price', label: 'Median Sale Price', prefix: '$', color: '#5c6bc0' },
+        rent: { field: 'median_rent', label: 'Median Rent', prefix: '$', color: '#26a69a' },
+        complaints: { field: 'complaint_density', label: '311 Complaints / km²', prefix: '', color: '#ffa726' },
+        permits: { field: 'new_building_permits', label: 'New Building Permits', prefix: '', color: '#ef5350' },
+    };
+
+    function switchChart(key, btn) {
+        document.querySelectorAll('.chart-tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        buildChart(key);
+    }
+
+    function buildChart(key) {
+        const cfg = chartConfigs[key];
+        const data = window._timelineData || [];
+        const canvas = document.getElementById('timelineCanvas');
+        if (!canvas) return;
+
+        if (timelineChart) timelineChart.destroy();
+
+        const labels = data.map(d => d.year);
+        const values = data.map(d => d[cfg.field] || 0);
+
+        timelineChart = new Chart(canvas, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [{
+                    label: cfg.label,
+                    data: values,
+                    borderColor: cfg.color,
+                    backgroundColor: cfg.color + '18',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 3,
+                    pointBackgroundColor: cfg.color,
+                    borderWidth: 2,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: '#1a1a1a',
+                        titleColor: '#999',
+                        bodyColor: '#fff',
+                        borderColor: '#333',
+                        borderWidth: 1,
+                        callbacks: {
+                            label: ctx => cfg.prefix + ctx.parsed.y.toLocaleString()
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { color: '#1a1a1a' },
+                        ticks: { color: '#555', font: { size: 10, family: 'SF Mono, monospace' } }
+                    },
+                    y: {
+                        grid: { color: '#1a1a1a' },
+                        ticks: {
+                            color: '#555',
+                            font: { size: 10, family: 'SF Mono, monospace' },
+                            callback: v => cfg.prefix + v.toLocaleString()
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Tooltip style
+    const tooltipStyle = document.createElement('style');
+    tooltipStyle.textContent = `.dark-tooltip { background: rgba(10,10,10,0.92) !important; border: 1px solid #333 !important; color: #ddd !important; font-family: SF Mono, Consolas, monospace !important; font-size: 11px !important; border-radius: 4px !important; padding: 6px 10px !important; } .dark-tooltip b { color: #fff; }`;
+    document.head.appendChild(tooltipStyle);
+    </script>
+</body>
+</html>
